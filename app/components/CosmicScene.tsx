@@ -6,127 +6,197 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
-type Streak = {
-  z: number;
-  speed: number;
-  length: number;
-  width: number;
-  seedX: number;
-  seedY: number;
-  phase: number;
+type RibbonSpec = {
+  curve: THREE.CatmullRomCurve3;
   color: THREE.Color;
+  width: number;
   intensity: number;
+  phase: number;
+  flow: number;
+  flowSpeed: number;
   main: boolean;
 };
 
-const FAR = -150;
-const NEAR = 9;
-const palette = [
-  new THREE.Color("#dff8ff"),
-  new THREE.Color("#70d9ff"),
-  new THREE.Color("#72a6ff"),
-  new THREE.Color("#62fff0"),
-  new THREE.Color("#f3d37a"),
-  new THREE.Color("#ff9b61"),
-  new THREE.Color("#b8c8ff"),
-];
+type LightParticle = {
+  pathIndex: number;
+  progress: number;
+  speed: number;
+  offset: number;
+  phase: number;
+  brightness: number;
+  color: THREE.Color;
+};
 
-function randomBetween(min: number, max: number) {
-  return min + Math.random() * (max - min);
-}
+const palette = ["#dff8ff", "#6ddcff", "#6e9dff", "#65f5e6", "#f0d27b", "#ff9e68", "#b9c7ff"];
 
-function makeStreak(index: number): Streak {
-  const main = index < 5;
-  const side = main ? (index % 2 === 0 ? -1 : 1) : 0;
-
-  return {
-    z: main ? FAR + index * 21 : randomBetween(FAR, NEAR),
-    speed: main ? randomBetween(17, 23) : randomBetween(9, 34),
-    length: main ? randomBetween(34, 58) : randomBetween(4, 25),
-    width: main ? randomBetween(0.17, 0.27) : randomBetween(0.015, 0.075),
-    seedX: main ? -0.7 + side * randomBetween(0.12, 0.5) : randomBetween(-1.35, 1.35),
-    seedY: main ? -0.55 + side * randomBetween(-0.15, 0.18) : randomBetween(-1.05, 1.05),
-    phase: Math.random() * Math.PI * 2,
-    color: main ? new THREE.Color("#f4fbff") : palette[Math.floor(Math.random() * palette.length)].clone(),
-    intensity: main ? 1.7 : randomBetween(0.35, 1.05),
-    main,
+function mulberry32(seed: number) {
+  return () => {
+    let value = (seed += 0x6d2b79f5);
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-function positionAt(streak: Streak, z: number, time: number) {
-  const progress = THREE.MathUtils.clamp((z - FAR) / (NEAR - FAR), 0, 1);
-  const curve = progress * progress;
-  const spread = 0.35 + curve * 8.5;
-  const axisX = 5.8 - progress * 9.3 - curve * 3.2;
-  const axisY = 3.15 - progress * 4.1 - curve * 2.4;
-  const wave = Math.sin(progress * 4.2 + streak.phase + time * 0.08) * curve;
-
-  return new THREE.Vector3(
-    axisX + streak.seedX * spread + wave * 0.42,
-    axisY + streak.seedY * spread * 0.68 + Math.cos(streak.phase + progress * 3.1) * curve * 0.3,
-    z,
-  );
+function between(random: () => number, min: number, max: number) {
+  return min + random() * (max - min);
 }
 
-function createStreakMesh(streaks: Streak[]) {
-  const positions = new Float32Array(streaks.length * 4 * 3);
-  const colors = new Float32Array(streaks.length * 4 * 3);
-  const uvs = new Float32Array(streaks.length * 4 * 2);
-  const intensities = new Float32Array(streaks.length * 4);
-  const indices: number[] = [];
+function makeRibbonSpecs(count: number) {
+  const random = mulberry32(0x93ad451);
+  const specs: RibbonSpec[] = [];
+  const mainStarts = [
+    new THREE.Vector3(-18, -6.2, 8.6),
+    new THREE.Vector3(-2.4, -11.5, 8.3),
+    new THREE.Vector3(-14.5, -7.15, 7.8),
+    new THREE.Vector3(-1.25, -10.2, 7.7),
+  ];
 
-  streaks.forEach((streak, index) => {
-    for (let vertex = 0; vertex < 4; vertex += 1) {
-      const colorIndex = (index * 4 + vertex) * 3;
-      colors[colorIndex] = streak.color.r;
-      colors[colorIndex + 1] = streak.color.g;
-      colors[colorIndex + 2] = streak.color.b;
-      intensities[index * 4 + vertex] = streak.intensity;
+  for (let index = 0; index < count; index += 1) {
+    const main = index < mainStarts.length;
+    const near = main
+      ? mainStarts[index].clone()
+      : new THREE.Vector3(
+          between(random, -20, random() > 0.76 ? 7 : 1.5),
+          between(random, -10.5, random() > 0.82 ? 4.5 : 1.2),
+          between(random, 5.8, 9.2),
+        );
+    const lane = main ? (index % 2 === 0 ? -0.45 : 0.42) : between(random, -1, 1);
+    const farX = 5.6 + lane * (main ? 0.17 : 0.42);
+    const farY = 3.05 + lane * (main ? 0.11 : 0.28);
+    const end = new THREE.Vector3(farX, farY, between(random, -146, -136));
+
+    const points = [
+      near,
+      new THREE.Vector3(near.x * 0.68 - 0.7, near.y * 0.72 - 0.1, -19),
+      new THREE.Vector3(near.x * 0.27 + lane * 0.6, near.y * 0.3 + lane * 0.25, -57),
+      new THREE.Vector3(3.4 + lane * 0.55, 1.7 + lane * 0.3, -101),
+      end,
+    ];
+
+    specs.push({
+      curve: new THREE.CatmullRomCurve3(points, false, "centripetal", 0.5),
+      color: new THREE.Color(main ? "#f4fbff" : palette[Math.floor(random() * palette.length)]),
+      width: main ? (index < 2 ? between(random, 0.25, 0.34) : between(random, 0.08, 0.13)) : between(random, 0.012, 0.052),
+      intensity: main ? (index < 2 ? 1.82 : 1.18) : between(random, 0.34, 0.88),
+      phase: random() * Math.PI * 2,
+      flow: main ? 0.025 : between(random, 0.035, 0.105),
+      flowSpeed: main ? between(random, 0.48, 0.64) : between(random, 0.5, 1.1),
+      main,
+    });
+  }
+
+  return specs;
+}
+
+function createRibbonMesh(specs: RibbonSpec[], mobile: boolean) {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const progresses: number[] = [];
+  const acrosses: number[] = [];
+  const intensities: number[] = [];
+  const phases: number[] = [];
+  const flows: number[] = [];
+  const flowSpeeds: number[] = [];
+  const indices: number[] = [];
+  let vertexBase = 0;
+
+  specs.forEach((spec) => {
+    const segments = spec.main ? (mobile ? 76 : 124) : mobile ? 44 : 72;
+
+    for (let segment = 0; segment <= segments; segment += 1) {
+      const progress = segment / segments;
+      const point = spec.curve.getPoint(progress);
+      const tangent = spec.curve.getTangent(progress);
+      const normal = new THREE.Vector3(-tangent.y, tangent.x, 0).normalize();
+      const width = spec.width * (1 - progress * 0.18);
+      const left = point.clone().addScaledVector(normal, width);
+      const right = point.clone().addScaledVector(normal, -width);
+
+      positions.push(left.x, left.y, left.z, right.x, right.y, right.z);
+      colors.push(spec.color.r, spec.color.g, spec.color.b, spec.color.r, spec.color.g, spec.color.b);
+      progresses.push(progress, progress);
+      acrosses.push(0, 1);
+      intensities.push(spec.intensity, spec.intensity);
+      phases.push(spec.phase, spec.phase);
+      flows.push(spec.flow, spec.flow);
+      flowSpeeds.push(spec.flowSpeed, spec.flowSpeed);
+
+      if (segment < segments) {
+        const base = vertexBase + segment * 2;
+        indices.push(base, base + 1, base + 3, base, base + 3, base + 2);
+      }
     }
 
-    const uvIndex = index * 8;
-    uvs.set([0, 0, 1, 0, 1, 1, 0, 1], uvIndex);
-    const base = index * 4;
-    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    vertexBase += (segments + 1) * 2;
   });
 
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  geometry.setAttribute("aIntensity", new THREE.BufferAttribute(intensities, 1));
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute("aProgress", new THREE.Float32BufferAttribute(progresses, 1));
+  geometry.setAttribute("aAcross", new THREE.Float32BufferAttribute(acrosses, 1));
+  geometry.setAttribute("aIntensity", new THREE.Float32BufferAttribute(intensities, 1));
+  geometry.setAttribute("aPhase", new THREE.Float32BufferAttribute(phases, 1));
+  geometry.setAttribute("aFlow", new THREE.Float32BufferAttribute(flows, 1));
+  geometry.setAttribute("aFlowSpeed", new THREE.Float32BufferAttribute(flowSpeeds, 1));
   geometry.setIndex(indices);
 
   const material = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    vertexColors: true,
     side: THREE.DoubleSide,
-    uniforms: { uOpacity: { value: 1 } },
+    vertexColors: true,
+    uniforms: {
+      uTravel: { value: 0 },
+      uOpacity: { value: 1 },
+    },
     vertexShader: `
+      attribute float aProgress;
+      attribute float aAcross;
       attribute float aIntensity;
-      varying vec2 vUv;
-      varying vec3 vColor;
+      attribute float aPhase;
+      attribute float aFlow;
+      attribute float aFlowSpeed;
+      varying float vProgress;
+      varying float vAcross;
       varying float vIntensity;
+      varying float vPhase;
+      varying float vFlow;
+      varying float vFlowSpeed;
+      varying vec3 vColor;
+
       void main() {
-        vUv = uv;
-        vColor = color;
+        vProgress = aProgress;
+        vAcross = aAcross;
         vIntensity = aIntensity;
+        vPhase = aPhase;
+        vFlow = aFlow;
+        vFlowSpeed = aFlowSpeed;
+        vColor = color;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: `
+      uniform float uTravel;
       uniform float uOpacity;
-      varying vec2 vUv;
-      varying vec3 vColor;
+      varying float vProgress;
+      varying float vAcross;
       varying float vIntensity;
+      varying float vPhase;
+      varying float vFlow;
+      varying float vFlowSpeed;
+      varying vec3 vColor;
+
       void main() {
-        float crossFade = pow(sin(vUv.x * 3.14159265), 0.55);
-        float tail = smoothstep(0.0, 0.82, vUv.y);
-        float head = 1.0 - smoothstep(0.83, 1.0, vUv.y);
-        float alpha = crossFade * tail * head * uOpacity;
-        gl_FragColor = vec4(vColor * vIntensity, alpha * min(vIntensity, 1.0));
+        float core = pow(max(sin(vAcross * 3.14159265), 0.0), 0.58);
+        float startFade = smoothstep(0.0, 0.025, vProgress);
+        float endFade = 1.0 - smoothstep(0.965, 1.0, vProgress);
+        float wave = 0.5 + 0.5 * sin((vProgress * 7.0 - uTravel * vFlowSpeed) * 6.2831853 + vPhase);
+        float stableFlow = 1.0 - vFlow + wave * vFlow;
+        float alpha = core * startFade * endFade * min(vIntensity, 1.0) * 0.92 * uOpacity;
+        gl_FragColor = vec4(vColor * vIntensity * stableFlow, alpha);
       }
     `,
   });
@@ -134,39 +204,135 @@ function createStreakMesh(streaks: Streak[]) {
   return new THREE.Mesh(geometry, material);
 }
 
-function createStarField(count: number) {
+function makeLightParticles(specs: RibbonSpec[], count: number) {
+  const random = mulberry32(0x41f7a12);
+  const particles: LightParticle[] = [];
+
+  for (let index = 0; index < count; index += 1) {
+    const mainBias = random() < 0.38;
+    const pathIndex = mainBias
+      ? Math.floor(random() * Math.min(12, specs.length))
+      : Math.floor(random() * specs.length);
+    const spec = specs[pathIndex];
+
+    particles.push({
+      pathIndex,
+      progress: random(),
+      speed: between(random, 0.018, 0.055),
+      offset: between(random, -0.32, 0.32),
+      phase: random() * Math.PI * 2,
+      brightness: spec.main ? between(random, 0.72, 1) : between(random, 0.38, 0.88),
+      color: spec.color.clone(),
+    });
+  }
+
+  return particles;
+}
+
+function createParticleField(particles: LightParticle[], specs: RibbonSpec[]) {
+  const positions = new Float32Array(particles.length * 3);
+  const colors = new Float32Array(particles.length * 3);
+  const progresses = new Float32Array(particles.length);
+  const brightness = new Float32Array(particles.length);
+
+  particles.forEach((particle, index) => {
+    const point = specs[particle.pathIndex].curve.getPoint(particle.progress);
+    positions.set([point.x, point.y, point.z], index * 3);
+    colors.set([particle.color.r, particle.color.g, particle.color.b], index * 3);
+    progresses[index] = particle.progress;
+    brightness[index] = particle.brightness;
+  });
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute("aProgress", new THREE.BufferAttribute(progresses, 1).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute("aBrightness", new THREE.BufferAttribute(brightness, 1));
+
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexColors: true,
+    vertexShader: `
+      attribute float aProgress;
+      attribute float aBrightness;
+      varying float vProgress;
+      varying float vBrightness;
+      varying vec3 vColor;
+
+      void main() {
+        vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+        float perspectiveSize = 28.0 / max(-viewPosition.z, 2.0);
+        gl_PointSize = clamp(1.0 + perspectiveSize * 2.5, 1.2, 6.5) * aBrightness;
+        gl_Position = projectionMatrix * viewPosition;
+        vProgress = aProgress;
+        vBrightness = aBrightness;
+        vColor = color;
+      }
+    `,
+    fragmentShader: `
+      varying float vProgress;
+      varying float vBrightness;
+      varying vec3 vColor;
+
+      void main() {
+        vec2 centered = gl_PointCoord - vec2(0.5);
+        float radial = 1.0 - smoothstep(0.04, 0.5, length(centered));
+        float edgeFade = smoothstep(0.0, 0.055, vProgress) * (1.0 - smoothstep(0.91, 1.0, vProgress));
+        gl_FragColor = vec4(vColor * (1.15 + vBrightness * 0.35), radial * edgeFade * vBrightness * 0.78);
+      }
+    `,
+  });
+
+  return new THREE.Points(geometry, material);
+}
+
+function createStaticStars(count: number) {
+  const random = mulberry32(0x8a551c3);
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
 
-  for (let i = 0; i < count; i += 1) {
-    const z = randomBetween(FAR, 4);
-    const progress = (z - FAR) / (4 - FAR);
-    const radius = randomBetween(4, 30) * (0.2 + progress * 0.8);
-    const angle = Math.random() * Math.PI * 2;
-    positions[i * 3] = 4.8 - progress * 8 + Math.cos(angle) * radius;
-    positions[i * 3 + 1] = 2.7 - progress * 4 + Math.sin(angle) * radius * 0.62;
-    positions[i * 3 + 2] = z;
-
-    const luminance = randomBetween(0.3, 1);
-    colors[i * 3] = luminance * randomBetween(0.72, 0.95);
-    colors[i * 3 + 1] = luminance * randomBetween(0.82, 1);
-    colors[i * 3 + 2] = luminance;
+  for (let index = 0; index < count; index += 1) {
+    const z = between(random, -170, -8);
+    positions[index * 3] = between(random, -46, 46);
+    positions[index * 3 + 1] = between(random, -27, 27);
+    positions[index * 3 + 2] = z;
+    const value = between(random, 0.18, 0.68);
+    colors[index * 3] = value * between(random, 0.74, 0.92);
+    colors[index * 3 + 1] = value * between(random, 0.86, 1);
+    colors[index * 3 + 2] = value;
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   const material = new THREE.PointsMaterial({
-    size: 0.065,
+    size: 0.052,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.52,
     vertexColors: true,
     sizeAttenuation: true,
-    blending: THREE.AdditiveBlending,
     depthWrite: false,
+    blending: THREE.AdditiveBlending,
   });
 
   return new THREE.Points(geometry, material);
+}
+
+function createHaloTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const context = canvas.getContext("2d")!;
+  const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gradient.addColorStop(0, "rgba(255,255,255,1)");
+  gradient.addColorStop(0.075, "rgba(210,239,255,.88)");
+  gradient.addColorStop(0.3, "rgba(96,161,255,.18)");
+  gradient.addColorStop(1, "rgba(0,0,0,0)");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(canvas);
 }
 
 export default function CosmicScene() {
@@ -176,68 +342,56 @@ export default function CosmicScene() {
     const mount = mountRef.current;
     if (!mount) return;
 
+    const mobile = window.innerWidth < 700;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#02060b");
-    scene.fog = new THREE.FogExp2("#07111b", 0.0085);
+    scene.fog = new THREE.FogExp2("#07111b", 0.0068);
 
-    const camera = new THREE.PerspectiveCamera(63, 1, 0.1, 260);
+    const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 260);
     camera.position.set(0, 0, 12);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: false,
-      powerPreference: "high-performance",
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, window.innerWidth < 700 ? 1.25 : 1.75));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.02;
     mount.appendChild(renderer.domElement);
 
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.35, 0.62, 0.04);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.08, 0.72, 0.08);
     composer.addPass(bloom);
 
-    const streakCount = window.innerWidth < 700 ? 92 : 190;
-    const streaks = Array.from({ length: streakCount }, (_, index) => makeStreak(index));
-    const streakMesh = createStreakMesh(streaks);
-    scene.add(streakMesh);
+    const ribbonSpecs = makeRibbonSpecs(mobile ? 48 : 88);
+    const ribbonMesh = createRibbonMesh(ribbonSpecs, mobile);
+    scene.add(ribbonMesh);
 
-    const starField = createStarField(window.innerWidth < 700 ? 540 : 1250);
-    scene.add(starField);
+    const particles = makeLightParticles(ribbonSpecs, mobile ? 100 : 260);
+    const particleField = createParticleField(particles, ribbonSpecs);
+    scene.add(particleField);
 
+    const staticStars = createStaticStars(mobile ? 520 : 1200);
+    scene.add(staticStars);
+
+    const haloTexture = createHaloTexture();
     const haloMaterial = new THREE.SpriteMaterial({
-      map: (() => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 128;
-        canvas.height = 128;
-        const context = canvas.getContext("2d")!;
-        const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
-        gradient.addColorStop(0, "rgba(255,255,255,1)");
-        gradient.addColorStop(0.08, "rgba(198,233,255,.85)");
-        gradient.addColorStop(0.28, "rgba(92,156,255,.19)");
-        gradient.addColorStop(1, "rgba(0,0,0,0)");
-        context.fillStyle = gradient;
-        context.fillRect(0, 0, 128, 128);
-        return new THREE.CanvasTexture(canvas);
-      })(),
-      color: "#dff5ff",
+      map: haloTexture,
+      color: "#e0f5ff",
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.82,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const halo = new THREE.Sprite(haloMaterial);
-    halo.position.set(5.65, 3.05, -137);
-    halo.scale.set(7, 7, 1);
+    halo.position.set(5.6, 3.05, -138);
+    halo.scale.set(6.4, 6.4, 1);
     scene.add(halo);
 
     const pointer = new THREE.Vector2();
     const pointerTarget = new THREE.Vector2();
-    let targetSpeed = reduceMotion ? 0.18 : 1;
+    let targetSpeed = reduceMotion ? 0.12 : 1;
     let currentSpeed = targetSpeed;
+    let travel = 0;
     let warpTimeout = 0;
     let lastTime = performance.now();
     let animationFrame = 0;
@@ -245,60 +399,55 @@ export default function CosmicScene() {
 
     const speedReadout = document.querySelector<HTMLElement>("[data-speed-readout]");
     const launchButton = document.querySelector<HTMLButtonElement>("[data-warp-trigger]");
+    const ribbonMaterial = ribbonMesh.material as THREE.ShaderMaterial;
 
-    const updateGeometry = (time: number, delta: number) => {
-      const positionAttribute = streakMesh.geometry.getAttribute("position") as THREE.BufferAttribute;
-      const array = positionAttribute.array as Float32Array;
+    const updateParticles = (delta: number, time: number) => {
+      const positionAttribute = particleField.geometry.getAttribute("position") as THREE.BufferAttribute;
+      const progressAttribute = particleField.geometry.getAttribute("aProgress") as THREE.BufferAttribute;
+      const positions = positionAttribute.array as Float32Array;
+      const progresses = progressAttribute.array as Float32Array;
 
-      streaks.forEach((streak, index) => {
-        streak.z += streak.speed * currentSpeed * delta;
-        if (streak.z > NEAR + streak.length) {
-          streak.z = FAR - Math.random() * 36;
-          if (!streak.main) {
-            streak.speed = randomBetween(9, 34);
-            streak.length = randomBetween(4, 25);
-          }
-        }
+      particles.forEach((particle, index) => {
+        particle.progress += particle.speed * currentSpeed * delta;
+        if (particle.progress >= 1) particle.progress -= 1;
 
-        const headZ = Math.min(streak.z, NEAR);
-        const tailZ = Math.max(streak.z - streak.length, FAR - 40);
-        const head = positionAt(streak, headZ, time);
-        const tail = positionAt(streak, tailZ, time);
-        const dx = head.x - tail.x;
-        const dy = head.y - tail.y;
-        const inverseLength = 1 / Math.max(Math.hypot(dx, dy), 0.001);
-        const nx = -dy * inverseLength;
-        const ny = dx * inverseLength;
-        const progress = THREE.MathUtils.clamp((headZ - FAR) / (NEAR - FAR), 0, 1);
-        const width = streak.width * (1 + progress * progress * 7);
-        const base = index * 12;
+        const spec = ribbonSpecs[particle.pathIndex];
+        const point = spec.curve.getPoint(particle.progress);
+        const tangent = spec.curve.getTangent(particle.progress);
+        const normal = new THREE.Vector3(-tangent.y, tangent.x, 0).normalize();
+        const drift = particle.offset * (1 - particle.progress * 0.88);
+        const float = Math.sin(time * 0.6 + particle.phase) * 0.025 * (1 - particle.progress);
+        point.addScaledVector(normal, drift + float);
 
-        array.set([tail.x - nx * width, tail.y - ny * width, tail.z], base);
-        array.set([tail.x + nx * width, tail.y + ny * width, tail.z], base + 3);
-        array.set([head.x + nx * width, head.y + ny * width, head.z], base + 6);
-        array.set([head.x - nx * width, head.y - ny * width, head.z], base + 9);
+        positions.set([point.x, point.y, point.z], index * 3);
+        progresses[index] = particle.progress;
       });
 
       positionAttribute.needsUpdate = true;
+      progressAttribute.needsUpdate = true;
     };
 
     const animate = (now: number) => {
       if (disposed) return;
-      const delta = Math.min((now - lastTime) / 1000, 0.05);
+      const delta = Math.min((now - lastTime) / 1000, 0.04);
       lastTime = now;
       const time = now / 1000;
 
-      currentSpeed = THREE.MathUtils.lerp(currentSpeed, targetSpeed, 0.045);
-      pointer.lerp(pointerTarget, 0.035);
-      camera.position.x = pointer.x * 0.42 + Math.sin(time * 0.18) * 0.08;
-      camera.position.y = pointer.y * 0.28 + Math.cos(time * 0.14) * 0.06;
-      camera.rotation.z = pointer.x * -0.007;
+      currentSpeed = THREE.MathUtils.lerp(currentSpeed, targetSpeed, 0.035);
+      travel += delta * currentSpeed;
+      pointer.lerp(pointerTarget, 0.03);
 
-      updateGeometry(time, delta);
-      starField.position.z += delta * currentSpeed * 3.8;
-      if (starField.position.z > 24) starField.position.z = 0;
-      halo.material.opacity = 0.74 + Math.sin(time * 1.7) * 0.15;
-      bloom.strength = 1.25 + currentSpeed * 0.18;
+      camera.position.x = pointer.x * 0.34 + Math.sin(time * 0.13) * 0.035;
+      camera.position.y = pointer.y * 0.22 + Math.cos(time * 0.11) * 0.025;
+      camera.rotation.z = pointer.x * -0.005;
+      const nextFov = 62 + Math.min(currentSpeed - 1, 5) * 0.42;
+      if (Math.abs(camera.fov - nextFov) > 0.01) {
+        camera.fov = THREE.MathUtils.lerp(camera.fov, nextFov, 0.035);
+        camera.updateProjectionMatrix();
+      }
+
+      ribbonMaterial.uniforms.uTravel.value = travel;
+      updateParticles(delta, time);
 
       if (speedReadout) speedReadout.textContent = `${currentSpeed.toFixed(1).padStart(4, "0")} C`;
       composer.render();
@@ -310,7 +459,7 @@ export default function CosmicScene() {
       const height = window.innerHeight;
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, width < 700 ? 1.25 : 1.75));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, width < 700 ? 1.2 : 1.6));
       renderer.setSize(width, height);
       composer.setSize(width, height);
     };
@@ -322,16 +471,16 @@ export default function CosmicScene() {
 
     const onWheel = (event: WheelEvent) => {
       if (reduceMotion) return;
-      targetSpeed = THREE.MathUtils.clamp(targetSpeed + Math.abs(event.deltaY) * 0.005, 1, 5.4);
+      targetSpeed = THREE.MathUtils.clamp(targetSpeed + Math.abs(event.deltaY) * 0.004, 1, 5.2);
       window.clearTimeout(warpTimeout);
       warpTimeout = window.setTimeout(() => {
         targetSpeed = 1;
-      }, 680);
+      }, 720);
     };
 
     const launchWarp = () => {
       if (reduceMotion) return;
-      targetSpeed = 6.8;
+      targetSpeed = 6.2;
       launchButton?.classList.add("is-active");
       window.clearTimeout(warpTimeout);
       warpTimeout = window.setTimeout(() => {
@@ -355,11 +504,13 @@ export default function CosmicScene() {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("wheel", onWheel);
       launchButton?.removeEventListener("click", launchWarp);
-      streakMesh.geometry.dispose();
-      (streakMesh.material as THREE.Material).dispose();
-      starField.geometry.dispose();
-      (starField.material as THREE.Material).dispose();
-      haloMaterial.map?.dispose();
+      ribbonMesh.geometry.dispose();
+      ribbonMaterial.dispose();
+      particleField.geometry.dispose();
+      (particleField.material as THREE.Material).dispose();
+      staticStars.geometry.dispose();
+      (staticStars.material as THREE.Material).dispose();
+      haloTexture.dispose();
       haloMaterial.dispose();
       composer.dispose();
       renderer.dispose();
