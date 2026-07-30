@@ -66,6 +66,10 @@ const LOOK_AHEAD = 38;
 const VISIBLE_AHEAD = 560;
 // 常规巡航速度：调大更快，调小更慢（建议范围 35–90）。
 const NORMAL_CRUISE_SPEED = 75;
+// 双光束及周围彩色光纤的整体宽度倍率。
+const BEAM_WIDTH_SCALE = 1.28;
+// 每束光内部彩色光纤相对主光束的横向包络倍率。
+const BEAM_BUNDLE_SCALE = 2.28;
 const WARP_BOOST_DURATION_MS = 3600;
 const ASTEROID_DESKTOP_COUNT = 18;
 const ASTEROID_MOBILE_COUNT = 10;
@@ -84,8 +88,8 @@ const lightPalette = [
   "#bdcaff",
 ];
 const BEAM_LANES = [
+  { x: -5.34, y: 0 },
   { x: -1.34, y: 0 },
-  { x: 1.34, y: 0 },
 ] as const;
 
 function mulberry32(seed: number) {
@@ -112,7 +116,11 @@ function smoothstep(value: number) {
 
 class DynamicFlightPath {
   private readonly points: THREE.Vector3[] = [new THREE.Vector3(0, 0, 0)];
-  private readonly initialHeading = new THREE.Vector3(0.035, 0.018, -1).normalize();
+  private readonly initialHeading = new THREE.Vector3(
+    0.035,
+    0.018,
+    -1,
+  ).normalize();
   private readonly heading = this.initialHeading.clone();
   private readonly phaseA: number;
   private readonly phaseB: number;
@@ -430,18 +438,27 @@ function createRibbonField(filaments: FilamentSpec[], samples: number) {
         float endFade = 1.0 - smoothstep(0.91, 1.0, vProgress);
         float wave = 0.5 + 0.5 * sin((vProgress * 8.0 - uTravel * vFlowSpeed) * 6.2831853 + vPhase);
         float stableFlow = 0.955 + wave * 0.045;
+        float nearField = 1.0 - smoothstep(0.28, 0.62, vProgress);
+        float forwardCoordinate =
+          vProgress * 11.0 -
+          uTravel * vFlowSpeed * (0.72 + uWarp * 0.2) +
+          vPhase / 6.2831853;
+        float forwardWave = 0.5 + 0.5 * sin(forwardCoordinate * 6.2831853);
+        float forwardPulse = pow(forwardWave, 11.0) * nearField;
         float dashCoordinate = vProgress * 18.0 + vProgress * vProgress * 34.0 - uTravel * vFlowSpeed * 0.024 + vPhase / 6.2831853;
         float dashPosition = fract(dashCoordinate);
         float softSegment = smoothstep(0.025, 0.11, dashPosition) * (1.0 - smoothstep(0.42 + uWarp * 0.08, 0.56 + uWarp * 0.1, dashPosition));
         float distanceVisibility = 1.0 - smoothstep(0.48, 0.9, vProgress);
         float segmentMask = mix(1.0, softSegment * distanceVisibility, vSegmented);
-        float alpha = core * startFade * endFade * segmentMask * min(vIntensity, 1.0) * 0.9 * uOpacity;
+        float motionAlpha = 1.0 + forwardPulse * (0.1 + uWarp * 0.08);
+        float alpha = core * startFade * endFade * segmentMask * min(vIntensity, 1.0) * 0.9 * uOpacity * motionAlpha;
         float wavelength = fract(vProgress * 0.82 + (vAcross - 0.5) * 0.16 + vPhase / 6.2831853);
         vec3 spectrum = dispersedSunlight(wavelength);
         vec3 dispersed = mix(spectrum, vec3(1.0), 0.14);
         vec3 lightColor = mix(vColor, dispersed, vSpectral * 0.82);
+        float forwardEnergy = 1.0 + forwardPulse * (0.24 + uWarp * 0.2);
         float speedEnergy = 1.0 + uWarp * vSpectral * 0.22;
-        gl_FragColor = vec4(lightColor * vIntensity * stableFlow * speedEnergy, alpha * (1.0 - vSpectral * 0.12));
+        gl_FragColor = vec4(lightColor * vIntensity * stableFlow * forwardEnergy * speedEnergy, alpha * (1.0 - vSpectral * 0.12));
       }
     `,
   });
@@ -499,16 +516,20 @@ function updateRibbonField(
           LANE_VERTICAL_CURVE_STAGGER;
       const wave =
         Math.sin(pathDistance * filament.waveFrequency + filament.phase) *
-        filament.waveAmplitude;
+        filament.waveAmplitude *
+        BEAM_BUNDLE_SCALE;
       const offsetX =
-        projectedLaneX + (filament.offsetX - filament.laneX) * fanScale + wave;
+        projectedLaneX +
+        (filament.offsetX - filament.laneX) * fanScale * BEAM_BUNDLE_SCALE +
+        wave;
       const offsetY =
         projectedLaneY +
-        (filament.offsetY - filament.laneY) * fanScale +
+        (filament.offsetY - filament.laneY) * fanScale * BEAM_BUNDLE_SCALE +
         Math.cos(
           pathDistance * filament.waveFrequency * 0.77 + filament.phase,
         ) *
           filament.waveAmplitude *
+          BEAM_BUNDLE_SCALE *
           0.62;
       center
         .copy(point)
@@ -522,7 +543,11 @@ function updateRibbonField(
       widthVector
         .copy(right)
         .multiplyScalar(
-          filament.width * nearWidth * farTaper * (1 - progress * 0.22),
+          filament.width *
+            BEAM_WIDTH_SCALE *
+            nearWidth *
+            farTaper *
+            (1 - progress * 0.22),
         );
 
       const vertex = (filamentIndex * samples + sample) * 2;
@@ -711,15 +736,15 @@ function placeBackdropStar(
   const halfHeight = Math.tan(THREE.MathUtils.degToRad(32)) * depth;
   const halfWidth = halfHeight * aspect;
   positions[index * 3] = between(random, -halfWidth * 1.08, halfWidth * 1.08);
-  positions[index * 3 + 1] = between(random, -halfHeight * 1.08, halfHeight * 1.08);
+  positions[index * 3 + 1] = between(
+    random,
+    -halfHeight * 1.08,
+    halfHeight * 1.08,
+  );
   positions[index * 3 + 2] = -depth;
 }
 
-function createBackdropStarfield(
-  count: number,
-  seed: number,
-  aspect: number,
-) {
+function createBackdropStarfield(count: number, seed: number, aspect: number) {
   const random = mulberry32(seed ^ 0x31c7a5d);
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
@@ -790,7 +815,9 @@ function updateBackdropStarfield(
   random: () => number,
 ) {
   if (speed <= 0.01) return;
-  const attribute = field.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const attribute = field.geometry.getAttribute(
+    "position",
+  ) as THREE.BufferAttribute;
   const positions = attribute.array as Float32Array;
   const approach = speed * delta * 0.3;
 
@@ -798,7 +825,10 @@ function updateBackdropStarfield(
     const offset = index * 3;
     positions[offset + 2] += approach;
     const depth = -positions[offset + 2];
-    const halfHeight = Math.max(depth * Math.tan(THREE.MathUtils.degToRad(35)), 1);
+    const halfHeight = Math.max(
+      depth * Math.tan(THREE.MathUtils.degToRad(35)),
+      1,
+    );
     const halfWidth = halfHeight * aspect;
     const outsideView =
       Math.abs(positions[offset]) > halfWidth * 1.28 ||
@@ -988,7 +1018,8 @@ function createAsteroidSurfaceTextures(random: () => number) {
         if (distance >= crater.radius) return;
         const normalized = distance / crater.radius;
         const bowl = (1 - normalized) * crater.depth;
-        const rim = Math.exp(-Math.pow((normalized - 0.82) * 8, 2)) * crater.depth * 0.42;
+        const rim =
+          Math.exp(-Math.pow((normalized - 0.82) * 8, 2)) * crater.depth * 0.42;
         height += rim - bowl;
       });
 
@@ -1146,7 +1177,9 @@ function updateAsteroidField(
     );
     quaternion.setFromEuler(rotation);
     const cameraDistance = state.distance - currentDistance;
-    const nearFactor = smoothstep(1 - THREE.MathUtils.clamp(cameraDistance, 0, 190) / 190);
+    const nearFactor = smoothstep(
+      1 - THREE.MathUtils.clamp(cameraDistance, 0, 190) / 190,
+    );
     const perspectiveScale = THREE.MathUtils.clamp(
       state.scale * (1 + nearFactor * ASTEROID_NEAR_SCALE_BOOST),
       0.2,
