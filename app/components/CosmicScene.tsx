@@ -53,6 +53,10 @@ type AsteroidState = {
   spinX: number;
   spinY: number;
   spinZ: number;
+  stretchX: number;
+  stretchY: number;
+  stretchZ: number;
+  shade: number;
 };
 
 const PATH_SPACING = 72;
@@ -60,8 +64,12 @@ const START_DISTANCE = 40;
 const FOLLOW_OFFSET = 9;
 const LOOK_AHEAD = 38;
 const VISIBLE_AHEAD = 560;
-const NORMAL_CRUISE_SPEED = 42;
+// 常规巡航速度：调大更快，调小更慢（建议范围 35–90）。
+const NORMAL_CRUISE_SPEED = 75;
 const WARP_BOOST_DURATION_MS = 3600;
+const ASTEROID_DESKTOP_COUNT = 18;
+const ASTEROID_MOBILE_COUNT = 10;
+const ASTEROID_NEAR_SCALE_BOOST = 0.68;
 const LANE_FAR_CONVERGENCE_POWER = 0.72;
 const LANE_LONGITUDINAL_STAGGER = 7;
 const LANE_VERTICAL_CURVE_STAGGER = 0.58;
@@ -104,7 +112,8 @@ function smoothstep(value: number) {
 
 class DynamicFlightPath {
   private readonly points: THREE.Vector3[] = [new THREE.Vector3(0, 0, 0)];
-  private readonly heading = new THREE.Vector3(0.035, 0.018, -1).normalize();
+  private readonly initialHeading = new THREE.Vector3(0.035, 0.018, -1).normalize();
+  private readonly heading = this.initialHeading.clone();
   private readonly phaseA: number;
   private readonly phaseB: number;
   private readonly phaseC: number;
@@ -141,6 +150,9 @@ class DynamicFlightPath {
   }
 
   sample(distance: number, output: THREE.Vector3) {
+    if (distance < 0) {
+      return output.copy(this.initialHeading).multiplyScalar(distance);
+    }
     const safeDistance = Math.max(distance, 0);
     this.ensureDistance(safeDistance + PATH_SPACING * 3);
     const scaled = safeDistance / PATH_SPACING;
@@ -451,10 +463,10 @@ function updateRibbonField(
     "position",
   ) as THREE.BufferAttribute;
   const positions = attribute.array as Float32Array;
-  // Extend the ribbons behind the camera so their tails are always cropped by
-  // the viewport edge instead of exposing a floating endpoint during turns.
-  const tailOverlap = 24;
-  const startDistance = Math.max(0, currentDistance - tailOverlap);
+  // Keep a long hidden section behind the camera. This remains behind the near
+  // plane even while warp moves the camera forward and widens its field of view.
+  const tailOverlap = 112;
+  const startDistance = currentDistance - tailOverlap;
   const span = visibleAhead + tailOverlap;
   const point = new THREE.Vector3();
   const tangent = new THREE.Vector3();
@@ -688,6 +700,117 @@ function updateGuideParticles(
   progressAttribute.needsUpdate = true;
 }
 
+function placeBackdropStar(
+  positions: Float32Array,
+  index: number,
+  random: () => number,
+  aspect: number,
+  initial = false,
+) {
+  const depth = initial ? between(random, 55, 920) : between(random, 760, 940);
+  const halfHeight = Math.tan(THREE.MathUtils.degToRad(32)) * depth;
+  const halfWidth = halfHeight * aspect;
+  positions[index * 3] = between(random, -halfWidth * 1.08, halfWidth * 1.08);
+  positions[index * 3 + 1] = between(random, -halfHeight * 1.08, halfHeight * 1.08);
+  positions[index * 3 + 2] = -depth;
+}
+
+function createBackdropStarfield(
+  count: number,
+  seed: number,
+  aspect: number,
+) {
+  const random = mulberry32(seed ^ 0x31c7a5d);
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+
+  for (let index = 0; index < count; index += 1) {
+    placeBackdropStar(positions, index, random, aspect, true);
+    const brightness = between(random, 0.42, random() > 0.965 ? 1 : 0.78);
+    const warmth = random();
+    colors.set(
+      [
+        brightness * (warmth > 0.86 ? 1 : 0.82),
+        brightness * 0.92,
+        brightness * (warmth < 0.18 ? 1 : 0.94),
+      ],
+      index * 3,
+    );
+    sizes[index] = between(random, 0.68, random() > 0.955 ? 2.35 : 1.35);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    vertexColors: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uOpacity: { value: 0.72 },
+    },
+    vertexShader: `
+      attribute float aSize;
+      varying vec3 vColor;
+
+      void main() {
+        vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * 920.0 / max(-viewPosition.z, 1.0), 0.68, 3.4);
+        gl_Position = projectionMatrix * viewPosition;
+        vColor = color;
+      }
+    `,
+    fragmentShader: `
+      uniform float uOpacity;
+      varying vec3 vColor;
+
+      void main() {
+        float radial = length(gl_PointCoord - vec2(0.5));
+        float disc = 1.0 - smoothstep(0.15, 0.5, radial);
+        if (disc < 0.002) discard;
+        float core = 1.0 - smoothstep(0.0, 0.13, radial);
+        gl_FragColor = vec4(vColor * (1.0 + core * 0.5), disc * uOpacity);
+      }
+    `,
+  });
+  const field = new THREE.Points(geometry, material);
+  field.frustumCulled = false;
+  field.renderOrder = -10;
+  return { field, geometry, material, random };
+}
+
+function updateBackdropStarfield(
+  field: THREE.Points,
+  delta: number,
+  speed: number,
+  aspect: number,
+  random: () => number,
+) {
+  if (speed <= 0.01) return;
+  const attribute = field.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const positions = attribute.array as Float32Array;
+  const approach = speed * delta * 0.3;
+
+  for (let index = 0; index < attribute.count; index += 1) {
+    const offset = index * 3;
+    positions[offset + 2] += approach;
+    const depth = -positions[offset + 2];
+    const halfHeight = Math.max(depth * Math.tan(THREE.MathUtils.degToRad(35)), 1);
+    const halfWidth = halfHeight * aspect;
+    const outsideView =
+      Math.abs(positions[offset]) > halfWidth * 1.28 ||
+      Math.abs(positions[offset + 1]) > halfHeight * 1.28;
+    if (depth < 26 || outsideView) {
+      placeBackdropStar(positions, index, random, aspect);
+    }
+  }
+
+  attribute.needsUpdate = true;
+}
+
 function createDustField(path: DynamicFlightPath, count: number, seed: number) {
   const random = mulberry32(seed ^ 0xa1172c9);
   const states: DustParticle[] = [];
@@ -810,19 +933,88 @@ function makeAsteroidState(
   distance: number,
 ): AsteroidState {
   const angle = random() * Math.PI * 2;
-  const radius = between(random, 5.5, 27);
+  const radius = between(random, 10, 32);
   return {
     distance,
     offsetX: Math.cos(angle) * radius,
     offsetY: Math.sin(angle) * radius * 0.64,
-    scale: between(random, 0.34, random() > 0.88 ? 2.4 : 1.45),
-    rotationX: random() * Math.PI * 2,
-    rotationY: random() * Math.PI * 2,
+    scale: between(random, 0.36, random() > 0.88 ? 1.5 : 1.08),
+    rotationX: between(random, -0.62, 0.62),
+    rotationY: between(random, -0.78, 0.78),
     rotationZ: random() * Math.PI * 2,
-    spinX: between(random, -0.28, 0.28),
-    spinY: between(random, -0.34, 0.34),
-    spinZ: between(random, -0.22, 0.22),
+    spinX: between(random, -0.09, 0.09),
+    spinY: between(random, -0.12, 0.12),
+    spinZ: between(random, -0.075, 0.075),
+    stretchX: between(random, 1.08, 1.46),
+    stretchY: between(random, 0.76, 1.02),
+    stretchZ: between(random, 0.84, 1.12),
+    shade: between(random, 0.88, 1.12),
   };
+}
+
+function createAsteroidSurfaceTextures(random: () => number) {
+  const size = 384;
+  const albedoCanvas = document.createElement("canvas");
+  const bumpCanvas = document.createElement("canvas");
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const albedoContext = albedoCanvas.getContext("2d")!;
+  const bumpContext = bumpCanvas.getContext("2d")!;
+  const albedo = albedoContext.createImageData(size, size);
+  const bump = bumpContext.createImageData(size, size);
+  const craters = Array.from({ length: 28 }, () => ({
+    x: random() * size,
+    y: random() * size,
+    radius: between(random, 5, 30),
+    depth: between(random, 12, 38),
+  }));
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const index = (y * size + x) * 4;
+      let height =
+        112 +
+        Math.sin(x * 0.043 + Math.sin(y * 0.017) * 2.3) * 18 +
+        Math.sin(y * 0.081 - x * 0.026) * 11 +
+        Math.sin((x + y) * 0.19) * 5 +
+        between(random, -13, 13);
+
+      craters.forEach((crater) => {
+        const dx = x - crater.x;
+        const dy = y - crater.y;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        if (distance >= crater.radius) return;
+        const normalized = distance / crater.radius;
+        const bowl = (1 - normalized) * crater.depth;
+        const rim = Math.exp(-Math.pow((normalized - 0.82) * 8, 2)) * crater.depth * 0.42;
+        height += rim - bowl;
+      });
+
+      const value = THREE.MathUtils.clamp(height, 38, 188);
+      albedo.data[index] = value * 0.86;
+      albedo.data[index + 1] = value * 0.9;
+      albedo.data[index + 2] = value * 0.94;
+      albedo.data[index + 3] = 255;
+      bump.data[index] = value;
+      bump.data[index + 1] = value;
+      bump.data[index + 2] = value;
+      bump.data[index + 3] = 255;
+    }
+  }
+
+  albedoContext.putImageData(albedo, 0, 0);
+  bumpContext.putImageData(bump, 0, 0);
+  const albedoTexture = new THREE.CanvasTexture(albedoCanvas);
+  const bumpTexture = new THREE.CanvasTexture(bumpCanvas);
+  albedoTexture.colorSpace = THREE.SRGBColorSpace;
+  [albedoTexture, bumpTexture].forEach((texture) => {
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(2.2, 1.35);
+  });
+  return { albedoTexture, bumpTexture };
 }
 
 function createAsteroidField(
@@ -831,29 +1023,67 @@ function createAsteroidField(
   seed: number,
 ) {
   const random = mulberry32(seed ^ 0x79b4e21);
-  const geometry = new THREE.IcosahedronGeometry(1, 2);
+  const geometry = new THREE.IcosahedronGeometry(1, 4);
   const positionAttribute = geometry.getAttribute(
     "position",
   ) as THREE.BufferAttribute;
   const vertex = new THREE.Vector3();
+  const direction = new THREE.Vector3();
+  const craterDirections = [
+    new THREE.Vector3(0.16, 0.46, 0.88).normalize(),
+    ...Array.from({ length: 7 }, () =>
+      new THREE.Vector3(
+        between(random, -1, 1),
+        between(random, -1, 1),
+        between(random, -0.4, 1),
+      ).normalize(),
+    ),
+  ];
+  const craterThresholds = craterDirections.map((_, index) =>
+    index === 0 ? 0.82 : between(random, 0.91, 0.97),
+  );
+  const craterDepths = craterDirections.map((_, index) =>
+    index === 0 ? 0.31 : between(random, 0.055, 0.145),
+  );
 
   for (let index = 0; index < positionAttribute.count; index += 1) {
     vertex.fromBufferAttribute(positionAttribute, index);
-    const deformation =
-      between(random, 0.76, 1.18) * (1 + Math.sin(index * 2.17) * 0.055);
-    vertex.normalize().multiplyScalar(deformation);
+    direction.copy(vertex).normalize();
+    let deformation =
+      0.97 +
+      Math.sin(direction.x * 7.1 + direction.y * 3.7) * 0.075 +
+      Math.sin(direction.y * 11.3 - direction.z * 5.4) * 0.052 +
+      Math.sin(direction.z * 18.7 + direction.x * 6.2) * 0.028 +
+      between(random, -0.018, 0.018);
+    craterDirections.forEach((craterDirection, craterIndex) => {
+      const alignment = direction.dot(craterDirection);
+      const threshold = craterThresholds[craterIndex];
+      if (alignment <= threshold) return;
+      const crater = (alignment - threshold) / (1 - threshold);
+      const bowl = smoothstep(crater) * craterDepths[craterIndex];
+      const rim =
+        Math.exp(-Math.pow((crater - 0.14) * 11, 2)) *
+        craterDepths[craterIndex] *
+        0.42;
+      deformation += rim - bowl;
+    });
+    vertex.copy(direction).multiplyScalar(deformation);
     positionAttribute.setXYZ(index, vertex.x, vertex.y, vertex.z);
   }
   positionAttribute.needsUpdate = true;
   geometry.computeVertexNormals();
 
+  const { albedoTexture, bumpTexture } = createAsteroidSurfaceTextures(random);
+
   const material = new THREE.MeshStandardMaterial({
-    color: "#39434a",
-    roughness: 0.94,
-    metalness: 0.06,
-    emissive: "#030608",
-    emissiveIntensity: 0.22,
-    flatShading: true,
+    color: "#b5bbc0",
+    map: albedoTexture,
+    bumpMap: bumpTexture,
+    bumpScale: 0.18,
+    roughness: 0.96,
+    metalness: 0.025,
+    emissive: "#010203",
+    emissiveIntensity: 0.035,
   });
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -867,7 +1097,15 @@ function createAsteroidField(
   );
 
   updateAsteroidField(mesh, states, path, START_DISTANCE, 0, random);
-  return { mesh, states, random, geometry, material };
+  return {
+    mesh,
+    states,
+    random,
+    geometry,
+    material,
+    albedoTexture,
+    bumpTexture,
+  };
 }
 
 function updateAsteroidField(
@@ -886,6 +1124,7 @@ function updateAsteroidField(
   const scale = new THREE.Vector3();
   const matrix = new THREE.Matrix4();
   const rotation = new THREE.Euler();
+  const rockColor = new THREE.Color();
 
   states.forEach((state, index) => {
     if (state.distance < currentDistance - 34) {
@@ -906,12 +1145,30 @@ function updateAsteroidField(
       state.rotationZ + travel * state.spinZ,
     );
     quaternion.setFromEuler(rotation);
-    scale.setScalar(state.scale);
+    const cameraDistance = state.distance - currentDistance;
+    const nearFactor = smoothstep(1 - THREE.MathUtils.clamp(cameraDistance, 0, 190) / 190);
+    const perspectiveScale = THREE.MathUtils.clamp(
+      state.scale * (1 + nearFactor * ASTEROID_NEAR_SCALE_BOOST),
+      0.2,
+      2.45,
+    );
+    scale.set(
+      perspectiveScale * state.stretchX,
+      perspectiveScale * state.stretchY,
+      perspectiveScale * state.stretchZ,
+    );
     matrix.compose(point, quaternion, scale);
     mesh.setMatrixAt(index, matrix);
+    rockColor.setRGB(
+      0.68 * state.shade,
+      0.71 * state.shade,
+      0.74 * state.shade,
+    );
+    mesh.setColorAt(index, rockColor);
   });
 
   mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 }
 
 function createHaloTexture() {
@@ -1000,14 +1257,25 @@ export default function CosmicScene() {
     const dustMaterial = dust.field.material as THREE.ShaderMaterial;
     const nextDustDistance = { value: dust.nextDistance };
 
+    const backdropStars = createBackdropStarfield(
+      mobile ? 950 : 2200,
+      sessionSeed,
+      window.innerWidth / window.innerHeight,
+    );
+    scene.add(backdropStars.field);
+
     const asteroids = createAsteroidField(
       path,
-      mobile ? 120 : 126,
+      mobile ? ASTEROID_MOBILE_COUNT : ASTEROID_DESKTOP_COUNT,
       sessionSeed,
     );
     scene.add(asteroids.mesh);
-    const asteroidLight = new THREE.HemisphereLight("#9fc8e2", "#020305", 1.35);
-    scene.add(asteroidLight);
+    const asteroidLight = new THREE.HemisphereLight("#bcd8e8", "#030405", 0.64);
+    const asteroidKeyLight = new THREE.DirectionalLight("#e9f6ff", 3.1);
+    asteroidKeyLight.position.set(-9, 13, 7);
+    const asteroidRimLight = new THREE.DirectionalLight("#7fa9d8", 1.05);
+    asteroidRimLight.position.set(9, -3, -8);
+    scene.add(asteroidLight, asteroidKeyLight, asteroidRimLight);
 
     const haloTexture = createHaloTexture();
     const haloMaterial = new THREE.SpriteMaterial({
@@ -1051,6 +1319,7 @@ export default function CosmicScene() {
     const travelPrompt = document.querySelector<HTMLElement>(
       "[data-travel-prompt]",
     );
+    const lensFlare = document.querySelector<HTMLElement>("[data-lens-flare]");
 
     const pointer = new THREE.Vector2();
     const pointerTarget = new THREE.Vector2();
@@ -1160,6 +1429,7 @@ export default function CosmicScene() {
         if (warpProgress >= 1) {
           warpActive = false;
           launchButton?.classList.remove("is-active");
+          lensFlare?.classList.remove("is-warping");
         } else {
           const attack = smoothstep(warpProgress / 0.14);
           const release = smoothstep((1 - warpProgress) / 0.38);
@@ -1187,6 +1457,15 @@ export default function CosmicScene() {
       path.ensureDistance(currentDistance + VISIBLE_AHEAD + 950);
 
       updateCamera(delta, warpIntensity);
+      backdropStars.field.position.copy(camera.position);
+      backdropStars.field.quaternion.copy(camera.quaternion);
+      updateBackdropStarfield(
+        backdropStars.field,
+        delta,
+        currentSpeed,
+        camera.aspect,
+        backdropStars.random,
+      );
       updateRibbonField(
         ribbonField,
         filaments,
@@ -1247,8 +1526,7 @@ export default function CosmicScene() {
         3.4,
         delta,
       );
-      const afterimageTarget =
-        currentSpeed > 0.05 ? 0.84 + warpIntensity * 0.09 : 0.68;
+      const afterimageTarget = currentSpeed > 0.05 ? 0.84 : 0.68;
       afterimage.damp = damp(afterimage.damp, afterimageTarget, 4.2, delta);
       dustMaterial.uniforms.uSize.value = damp(
         dustMaterial.uniforms.uSize.value,
@@ -1295,9 +1573,7 @@ export default function CosmicScene() {
     };
 
     const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
       if (event.deltaY > 0) startCruising();
-      else cruising = false;
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1307,7 +1583,6 @@ export default function CosmicScene() {
       )
         return;
       if (["ArrowDown", "PageDown", " "].includes(event.key)) {
-        event.preventDefault();
         startCruising();
       }
     };
@@ -1321,7 +1596,6 @@ export default function CosmicScene() {
       const deltaY = touchY - nextY;
       touchY = nextY;
       if (deltaY > 2) {
-        event.preventDefault();
         startCruising();
       }
     };
@@ -1334,6 +1608,7 @@ export default function CosmicScene() {
       warpStartedAt = performance.now();
       path.ensureDistance(currentDistance + 1600);
       launchButton?.classList.add("is-active");
+      lensFlare?.classList.add("is-warping");
     };
 
     const onVisibilityChange = () => {
@@ -1342,10 +1617,10 @@ export default function CosmicScene() {
 
     window.addEventListener("resize", resize);
     window.addEventListener("pointermove", onPointerMove, { passive: true });
-    window.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("wheel", onWheel, { passive: true });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("touchstart", onTouchStart, { passive: true });
-    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("touchmove", onTouchMove, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
     launchButton?.addEventListener("click", launchWarp);
     resize();
@@ -1369,8 +1644,12 @@ export default function CosmicScene() {
       guideMaterial.dispose();
       dust.field.geometry.dispose();
       dustMaterial.dispose();
+      backdropStars.geometry.dispose();
+      backdropStars.material.dispose();
       asteroids.geometry.dispose();
       asteroids.material.dispose();
+      asteroids.albedoTexture.dispose();
+      asteroids.bumpTexture.dispose();
       haloTexture.dispose();
       haloMaterial.dispose();
       energyCoreTexture.dispose();
