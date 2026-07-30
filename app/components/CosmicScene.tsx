@@ -27,6 +27,8 @@ type FilamentSpec = {
 type GuideParticle = {
   base: number;
   speed: number;
+  laneX: number;
+  laneY: number;
   offsetX: number;
   offsetY: number;
   phase: number;
@@ -47,11 +49,14 @@ const LOOK_AHEAD = 38;
 const VISIBLE_AHEAD = 560;
 const NORMAL_CRUISE_SPEED = 42;
 const WARP_BOOST_DURATION_MS = 3600;
+const LANE_FAR_CONVERGENCE_POWER = 0.72;
+const LANE_LONGITUDINAL_STAGGER = 7;
+const LANE_VERTICAL_CURVE_STAGGER = 0.58;
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const lightPalette = ["#f2fbff", "#86e7ff", "#78a8ff", "#72f2df", "#f0d686", "#ffa671", "#bdcaff"];
 const BEAM_LANES = [
-  { x: -1.18, y: 0.34 },
-  { x: 1.08, y: -0.42 },
+  { x: -1.34, y: 0 },
+  { x: 1.34, y: 0 },
 ] as const;
 
 function mulberry32(seed: number) {
@@ -400,16 +405,24 @@ function updateRibbonField(
     for (let sample = 0; sample < samples; sample += 1) {
       const progress = sample / (samples - 1);
       const distance = startDistance + progress * span;
-      path.sample(distance, point);
-      path.frame(distance, tangent, right, up);
+      const laneDirection = Math.sign(filament.laneX);
+      const staggerEnvelope = Math.sin(progress * Math.PI);
+      const pathDistance = distance + laneDirection * staggerEnvelope * LANE_LONGITUDINAL_STAGGER;
+      path.sample(pathDistance, point);
+      path.frame(pathDistance, tangent, right, up);
       const proximity = Math.pow(1 - progress, 1.65);
       const fanScale = 1 + proximity * filament.nearSpread;
-      const wave = Math.sin(distance * filament.waveFrequency + filament.phase) * filament.waveAmplitude;
-      const offsetX = filament.laneX + (filament.offsetX - filament.laneX) * fanScale + wave;
+      const farConvergence = Math.pow(Math.max(1 - progress, 0), LANE_FAR_CONVERGENCE_POWER);
+      const projectedLaneX = filament.laneX * farConvergence;
+      const projectedLaneY =
+        filament.laneY * farConvergence +
+        laneDirection * Math.sin(progress * Math.PI) * LANE_VERTICAL_CURVE_STAGGER;
+      const wave = Math.sin(pathDistance * filament.waveFrequency + filament.phase) * filament.waveAmplitude;
+      const offsetX = projectedLaneX + (filament.offsetX - filament.laneX) * fanScale + wave;
       const offsetY =
-        filament.laneY +
+        projectedLaneY +
         (filament.offsetY - filament.laneY) * fanScale +
-        Math.cos(distance * filament.waveFrequency * 0.77 + filament.phase) * filament.waveAmplitude * 0.62;
+        Math.cos(pathDistance * filament.waveFrequency * 0.77 + filament.phase) * filament.waveAmplitude * 0.62;
       center.copy(point).addScaledVector(right, offsetX).addScaledVector(up, offsetY);
       const nearWidth = 1 + proximity * filament.segmented * (1.55 + filament.nearSpread * 0.48);
       const farTaper = 1 - smoothstep((progress - 0.2) / 0.8) * filament.segmented * 0.93;
@@ -433,6 +446,8 @@ function makeGuideParticles(count: number, seed: number) {
     particles.push({
       base: random(),
       speed: between(random, 0.055, 0.14),
+      laneX: lane.x,
+      laneY: lane.y,
       offsetX: lane.x + between(random, -0.46, 0.46),
       offsetY: lane.y + between(random, -0.38, 0.38),
       phase: random() * Math.PI * 2,
@@ -523,11 +538,23 @@ function updateGuideParticles(
 
   particles.forEach((particle, index) => {
     const progress = (particle.base + guideTravel * particle.speed) % 1;
-    const distance = currentDistance + 4 + progress * Math.max(visibleAhead - 8, 1);
+    const laneDirection = Math.sign(particle.laneX);
+    const distance =
+      currentDistance +
+      4 +
+      progress * Math.max(visibleAhead - 8, 1) +
+      laneDirection * Math.sin(progress * Math.PI) * LANE_LONGITUDINAL_STAGGER;
     path.sample(distance, point);
     path.frame(distance, tangent, right, up);
     const drift = Math.sin(guideTravel * 0.5 + particle.phase) * 0.04;
-    point.addScaledVector(right, particle.offsetX + drift).addScaledVector(up, particle.offsetY - drift * 0.5);
+    const farConvergence = Math.pow(Math.max(1 - progress, 0), LANE_FAR_CONVERGENCE_POWER);
+    const offsetX = particle.laneX * farConvergence + (particle.offsetX - particle.laneX) + drift;
+    const offsetY =
+      particle.laneY * farConvergence +
+      laneDirection * Math.sin(progress * Math.PI) * LANE_VERTICAL_CURVE_STAGGER +
+      (particle.offsetY - particle.laneY) -
+      drift * 0.5;
+    point.addScaledVector(right, offsetX).addScaledVector(up, offsetY);
     positions.set([point.x, point.y, point.z], index * 3);
     progresses[index] = progress;
   });
@@ -721,6 +748,7 @@ export default function CosmicScene() {
       depthWrite: false,
     });
     const halos = BEAM_LANES.map(() => new THREE.Sprite(haloMaterial));
+    halos[1].visible = false;
     scene.add(...halos);
 
     const energyCoreTexture = createEnergyCoreTexture();
@@ -733,6 +761,7 @@ export default function CosmicScene() {
       depthWrite: false,
     });
     const energyCores = BEAM_LANES.map(() => new THREE.Sprite(energyCoreMaterial));
+    energyCores[1].visible = false;
     scene.add(...energyCores);
 
     const ribbonMaterial = ribbonField.material as THREE.ShaderMaterial;
@@ -859,18 +888,15 @@ export default function CosmicScene() {
       updateGuideParticles(guideField, guideParticles, path, currentDistance, VISIBLE_AHEAD, guideTravel);
       updateDustField(dust.field, dust.states, path, currentDistance, dust.random, nextDustDistance);
 
-      const haloDistance = currentDistance + VISIBLE_AHEAD * 0.96;
+      const haloDistance = currentDistance + VISIBLE_AHEAD;
       path.sample(haloDistance, haloPosition);
       path.frame(haloDistance, tangent, right, up);
       const haloScale = 6 + VISIBLE_AHEAD * 0.032;
-      halos.forEach((halo, index) => {
-        const lane = BEAM_LANES[index];
-        halo.position.copy(haloPosition).addScaledVector(right, lane.x).addScaledVector(up, lane.y);
-        halo.scale.set(haloScale, haloScale, 1);
-        energyCores[index].position.copy(halo.position);
-        const coreScale = 7.4 + warpIntensity * 2.8;
-        energyCores[index].scale.set(coreScale, coreScale, 1);
-      });
+      halos[0].position.copy(haloPosition);
+      halos[0].scale.set(haloScale, haloScale, 1);
+      energyCores[0].position.copy(haloPosition);
+      const coreScale = 7.4 + warpIntensity * 2.8;
+      energyCores[0].scale.set(coreScale, coreScale, 1);
       haloMaterial.opacity = reveal * 0.48;
       energyCoreMaterial.opacity = reveal * (0.68 + warpIntensity * 0.18);
       ribbonMaterial.uniforms.uOpacity.value = reveal;
