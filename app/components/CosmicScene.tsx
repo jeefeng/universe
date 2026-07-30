@@ -42,6 +42,19 @@ type DustParticle = {
   offsetY: number;
 };
 
+type AsteroidState = {
+  distance: number;
+  offsetX: number;
+  offsetY: number;
+  scale: number;
+  rotationX: number;
+  rotationY: number;
+  rotationZ: number;
+  spinX: number;
+  spinY: number;
+  spinZ: number;
+};
+
 const PATH_SPACING = 72;
 const START_DISTANCE = 40;
 const FOLLOW_OFFSET = 9;
@@ -53,7 +66,15 @@ const LANE_FAR_CONVERGENCE_POWER = 0.72;
 const LANE_LONGITUDINAL_STAGGER = 7;
 const LANE_VERTICAL_CURVE_STAGGER = 0.58;
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
-const lightPalette = ["#f2fbff", "#86e7ff", "#78a8ff", "#72f2df", "#f0d686", "#ffa671", "#bdcaff"];
+const lightPalette = [
+  "#f2fbff",
+  "#86e7ff",
+  "#78a8ff",
+  "#72f2df",
+  "#f0d686",
+  "#ffa671",
+  "#bdcaff",
+];
 const BEAM_LANES = [
   { x: -1.34, y: 0 },
   { x: 1.34, y: 0 },
@@ -103,13 +124,19 @@ class DynamicFlightPath {
 
     while (this.points.length < requiredPoints) {
       const index = this.points.length;
-      const desiredX = Math.sin(index * 0.39 + this.phaseA) * 0.13 + Math.sin(index * 0.16 + this.phaseB) * 0.045;
-      const desiredY = Math.sin(index * 0.31 + this.phaseB) * 0.065 + Math.cos(index * 0.13 + this.phaseC) * 0.025;
+      const desiredX =
+        Math.sin(index * 0.39 + this.phaseA) * 0.13 +
+        Math.sin(index * 0.16 + this.phaseB) * 0.045;
+      const desiredY =
+        Math.sin(index * 0.31 + this.phaseB) * 0.065 +
+        Math.cos(index * 0.13 + this.phaseC) * 0.025;
       const desired = new THREE.Vector3(desiredX, desiredY, -1).normalize();
       this.heading.lerp(desired, 0.24).normalize();
 
       const previous = this.points[this.points.length - 1];
-      this.points.push(previous.clone().addScaledVector(this.heading, PATH_SPACING));
+      this.points.push(
+        previous.clone().addScaledVector(this.heading, PATH_SPACING),
+      );
     }
   }
 
@@ -127,14 +154,31 @@ class DynamicFlightPath {
     const p3 = this.points[index + 2];
 
     output.set(
-      0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
-      0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
-      0.5 * (2 * p1.z + (-p0.z + p2.z) * t + (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 + (-p0.z + 3 * p1.z - 3 * p2.z + p3.z) * t3),
+      0.5 *
+        (2 * p1.x +
+          (-p0.x + p2.x) * t +
+          (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+          (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+      0.5 *
+        (2 * p1.y +
+          (-p0.y + p2.y) * t +
+          (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+          (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+      0.5 *
+        (2 * p1.z +
+          (-p0.z + p2.z) * t +
+          (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 +
+          (-p0.z + 3 * p1.z - 3 * p2.z + p3.z) * t3),
     );
     return output;
   }
 
-  frame(distance: number, tangent: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3) {
+  frame(
+    distance: number,
+    tangent: THREE.Vector3,
+    right: THREE.Vector3,
+    up: THREE.Vector3,
+  ) {
     this.sample(Math.max(distance - 0.45, 0), this.scratchBefore);
     this.sample(distance + 0.45, this.scratchAfter);
     tangent.subVectors(this.scratchAfter, this.scratchBefore).normalize();
@@ -199,7 +243,9 @@ function makeFilaments(count: number, seed: number) {
         waveAmplitude: 0.012 + companionIndex * 0.004,
         waveFrequency: between(random, 0.009, 0.016),
         width: between(random, 0.014, 0.03),
-        color: new THREE.Color(companionIndex % 2 === 0 ? "#ecf9ff" : "#9bdcff"),
+        color: new THREE.Color(
+          companionIndex % 2 === 0 ? "#ecf9ff" : "#9bdcff",
+        ),
         intensity: between(random, 0.48, 0.76),
         spectral: between(random, 0.12, 0.28),
         segmented: 1,
@@ -222,7 +268,9 @@ function makeFilaments(count: number, seed: number) {
       laneY: lane.y,
       offsetX: lane.x + relativeX,
       offsetY: lane.y + relativeY,
-      nearSpread: pointsInward ? between(random, 0.28, 0.72) : between(random, 0.78, 2.15),
+      nearSpread: pointsInward
+        ? between(random, 0.28, 0.72)
+        : between(random, 0.78, 2.15),
       waveAmplitude: between(random, 0.008, 0.028),
       waveFrequency: between(random, 0.008, 0.018),
       width: between(random, 0.009, 0.023),
@@ -271,8 +319,14 @@ function createRibbonField(filaments: FilamentSpec[], samples: number) {
       segmenteds[left] = filament.segmented;
       segmenteds[right] = filament.segmented;
 
-      colors.set([filament.color.r, filament.color.g, filament.color.b], left * 3);
-      colors.set([filament.color.r, filament.color.g, filament.color.b], right * 3);
+      colors.set(
+        [filament.color.r, filament.color.g, filament.color.b],
+        left * 3,
+      );
+      colors.set(
+        [filament.color.r, filament.color.g, filament.color.b],
+        right * 3,
+      );
 
       if (sample < samples - 1) {
         indices.push(left, right, right + 2, left, right + 2, left + 2);
@@ -281,11 +335,17 @@ function createRibbonField(filaments: FilamentSpec[], samples: number) {
   });
 
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute(
+    "position",
+    new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage),
+  );
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geometry.setAttribute("aProgress", new THREE.BufferAttribute(progresses, 1));
   geometry.setAttribute("aAcross", new THREE.BufferAttribute(acrosses, 1));
-  geometry.setAttribute("aIntensity", new THREE.BufferAttribute(intensities, 1));
+  geometry.setAttribute(
+    "aIntensity",
+    new THREE.BufferAttribute(intensities, 1),
+  );
   geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
   geometry.setAttribute("aFlowSpeed", new THREE.BufferAttribute(flowSpeeds, 1));
   geometry.setAttribute("aSpectral", new THREE.BufferAttribute(spectrals, 1));
@@ -387,7 +447,9 @@ function updateRibbonField(
   currentDistance: number,
   visibleAhead: number,
 ) {
-  const attribute = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const attribute = mesh.geometry.getAttribute(
+    "position",
+  ) as THREE.BufferAttribute;
   const positions = attribute.array as Float32Array;
   // Extend the ribbons behind the camera so their tails are always cropped by
   // the viewport edge instead of exposing a floating endpoint during turns.
@@ -407,30 +469,67 @@ function updateRibbonField(
       const distance = startDistance + progress * span;
       const laneDirection = Math.sign(filament.laneX);
       const staggerEnvelope = Math.sin(progress * Math.PI);
-      const pathDistance = distance + laneDirection * staggerEnvelope * LANE_LONGITUDINAL_STAGGER;
+      const pathDistance =
+        distance + laneDirection * staggerEnvelope * LANE_LONGITUDINAL_STAGGER;
       path.sample(pathDistance, point);
       path.frame(pathDistance, tangent, right, up);
       const proximity = Math.pow(1 - progress, 1.65);
       const fanScale = 1 + proximity * filament.nearSpread;
-      const farConvergence = Math.pow(Math.max(1 - progress, 0), LANE_FAR_CONVERGENCE_POWER);
+      const farConvergence = Math.pow(
+        Math.max(1 - progress, 0),
+        LANE_FAR_CONVERGENCE_POWER,
+      );
       const projectedLaneX = filament.laneX * farConvergence;
       const projectedLaneY =
         filament.laneY * farConvergence +
-        laneDirection * Math.sin(progress * Math.PI) * LANE_VERTICAL_CURVE_STAGGER;
-      const wave = Math.sin(pathDistance * filament.waveFrequency + filament.phase) * filament.waveAmplitude;
-      const offsetX = projectedLaneX + (filament.offsetX - filament.laneX) * fanScale + wave;
+        laneDirection *
+          Math.sin(progress * Math.PI) *
+          LANE_VERTICAL_CURVE_STAGGER;
+      const wave =
+        Math.sin(pathDistance * filament.waveFrequency + filament.phase) *
+        filament.waveAmplitude;
+      const offsetX =
+        projectedLaneX + (filament.offsetX - filament.laneX) * fanScale + wave;
       const offsetY =
         projectedLaneY +
         (filament.offsetY - filament.laneY) * fanScale +
-        Math.cos(pathDistance * filament.waveFrequency * 0.77 + filament.phase) * filament.waveAmplitude * 0.62;
-      center.copy(point).addScaledVector(right, offsetX).addScaledVector(up, offsetY);
-      const nearWidth = 1 + proximity * filament.segmented * (1.55 + filament.nearSpread * 0.48);
-      const farTaper = 1 - smoothstep((progress - 0.2) / 0.8) * filament.segmented * 0.93;
-      widthVector.copy(right).multiplyScalar(filament.width * nearWidth * farTaper * (1 - progress * 0.22));
+        Math.cos(
+          pathDistance * filament.waveFrequency * 0.77 + filament.phase,
+        ) *
+          filament.waveAmplitude *
+          0.62;
+      center
+        .copy(point)
+        .addScaledVector(right, offsetX)
+        .addScaledVector(up, offsetY);
+      const nearWidth =
+        1 +
+        proximity * filament.segmented * (1.55 + filament.nearSpread * 0.48);
+      const farTaper =
+        1 - smoothstep((progress - 0.2) / 0.8) * filament.segmented * 0.93;
+      widthVector
+        .copy(right)
+        .multiplyScalar(
+          filament.width * nearWidth * farTaper * (1 - progress * 0.22),
+        );
 
       const vertex = (filamentIndex * samples + sample) * 2;
-      positions.set([center.x + widthVector.x, center.y + widthVector.y, center.z + widthVector.z], vertex * 3);
-      positions.set([center.x - widthVector.x, center.y - widthVector.y, center.z - widthVector.z], (vertex + 1) * 3);
+      positions.set(
+        [
+          center.x + widthVector.x,
+          center.y + widthVector.y,
+          center.z + widthVector.z,
+        ],
+        vertex * 3,
+      );
+      positions.set(
+        [
+          center.x - widthVector.x,
+          center.y - widthVector.y,
+          center.z - widthVector.z,
+        ],
+        (vertex + 1) * 3,
+      );
     }
   });
 
@@ -452,7 +551,9 @@ function makeGuideParticles(count: number, seed: number) {
       offsetY: lane.y + between(random, -0.38, 0.38),
       phase: random() * Math.PI * 2,
       brightness: between(random, 0.38, 1),
-      color: new THREE.Color(lightPalette[Math.floor(random() * lightPalette.length)]),
+      color: new THREE.Color(
+        lightPalette[Math.floor(random() * lightPalette.length)],
+      ),
     });
   }
 
@@ -466,15 +567,27 @@ function createGuideParticleField(particles: GuideParticle[]) {
   const brightness = new Float32Array(particles.length);
 
   particles.forEach((particle, index) => {
-    colors.set([particle.color.r, particle.color.g, particle.color.b], index * 3);
+    colors.set(
+      [particle.color.r, particle.color.g, particle.color.b],
+      index * 3,
+    );
     brightness[index] = particle.brightness;
   });
 
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute(
+    "position",
+    new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage),
+  );
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute("aProgress", new THREE.BufferAttribute(progresses, 1).setUsage(THREE.DynamicDrawUsage));
-  geometry.setAttribute("aBrightness", new THREE.BufferAttribute(brightness, 1));
+  geometry.setAttribute(
+    "aProgress",
+    new THREE.BufferAttribute(progresses, 1).setUsage(THREE.DynamicDrawUsage),
+  );
+  geometry.setAttribute(
+    "aBrightness",
+    new THREE.BufferAttribute(brightness, 1),
+  );
 
   const material = new THREE.ShaderMaterial({
     transparent: true,
@@ -527,8 +640,12 @@ function updateGuideParticles(
   visibleAhead: number,
   guideTravel: number,
 ) {
-  const positionAttribute = field.geometry.getAttribute("position") as THREE.BufferAttribute;
-  const progressAttribute = field.geometry.getAttribute("aProgress") as THREE.BufferAttribute;
+  const positionAttribute = field.geometry.getAttribute(
+    "position",
+  ) as THREE.BufferAttribute;
+  const progressAttribute = field.geometry.getAttribute(
+    "aProgress",
+  ) as THREE.BufferAttribute;
   const positions = positionAttribute.array as Float32Array;
   const progresses = progressAttribute.array as Float32Array;
   const point = new THREE.Vector3();
@@ -547,11 +664,19 @@ function updateGuideParticles(
     path.sample(distance, point);
     path.frame(distance, tangent, right, up);
     const drift = Math.sin(guideTravel * 0.5 + particle.phase) * 0.04;
-    const farConvergence = Math.pow(Math.max(1 - progress, 0), LANE_FAR_CONVERGENCE_POWER);
-    const offsetX = particle.laneX * farConvergence + (particle.offsetX - particle.laneX) + drift;
+    const farConvergence = Math.pow(
+      Math.max(1 - progress, 0),
+      LANE_FAR_CONVERGENCE_POWER,
+    );
+    const offsetX =
+      particle.laneX * farConvergence +
+      (particle.offsetX - particle.laneX) +
+      drift;
     const offsetY =
       particle.laneY * farConvergence +
-      laneDirection * Math.sin(progress * Math.PI) * LANE_VERTICAL_CURVE_STAGGER +
+      laneDirection *
+        Math.sin(progress * Math.PI) *
+        LANE_VERTICAL_CURVE_STAGGER +
       (particle.offsetY - particle.laneY) -
       drift * 0.5;
     point.addScaledVector(right, offsetX).addScaledVector(up, offsetY);
@@ -582,14 +707,26 @@ function createDustField(path: DynamicFlightPath, count: number, seed: number) {
     states.push(state);
     path.sample(state.distance, point);
     path.frame(state.distance, tangent, right, up);
-    point.addScaledVector(right, state.offsetX).addScaledVector(up, state.offsetY);
+    point
+      .addScaledVector(right, state.offsetX)
+      .addScaledVector(up, state.offsetY);
     positions.set([point.x, point.y, point.z], index * 3);
     const value = between(random, 0.22, 0.82);
-    colors.set([value * between(random, 0.72, 0.94), value * between(random, 0.84, 1), value], index * 3);
+    colors.set(
+      [
+        value * between(random, 0.72, 0.94),
+        value * between(random, 0.84, 1),
+        value,
+      ],
+      index * 3,
+    );
   }
 
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute(
+    "position",
+    new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage),
+  );
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   const material = new THREE.ShaderMaterial({
     transparent: true,
@@ -638,7 +775,9 @@ function updateDustField(
   random: () => number,
   nextDistanceRef: { value: number },
 ) {
-  const attribute = field.geometry.getAttribute("position") as THREE.BufferAttribute;
+  const attribute = field.geometry.getAttribute(
+    "position",
+  ) as THREE.BufferAttribute;
   const positions = attribute.array as Float32Array;
   const point = new THREE.Vector3();
   const tangent = new THREE.Vector3();
@@ -648,18 +787,131 @@ function updateDustField(
 
   states.forEach((state, index) => {
     if (state.distance >= currentDistance - 24) return;
-    nextDistanceRef.value = Math.max(nextDistanceRef.value, currentDistance + 820) + between(random, 0.8, 2.8);
+    nextDistanceRef.value =
+      Math.max(nextDistanceRef.value, currentDistance + 820) +
+      between(random, 0.8, 2.8);
     state.distance = nextDistanceRef.value;
     state.offsetX = between(random, -28, 28);
     state.offsetY = between(random, -17, 17);
     path.sample(state.distance, point);
     path.frame(state.distance, tangent, right, up);
-    point.addScaledVector(right, state.offsetX).addScaledVector(up, state.offsetY);
+    point
+      .addScaledVector(right, state.offsetX)
+      .addScaledVector(up, state.offsetY);
     positions.set([point.x, point.y, point.z], index * 3);
     changed = true;
   });
 
   if (changed) attribute.needsUpdate = true;
+}
+
+function makeAsteroidState(
+  random: () => number,
+  distance: number,
+): AsteroidState {
+  const angle = random() * Math.PI * 2;
+  const radius = between(random, 5.5, 27);
+  return {
+    distance,
+    offsetX: Math.cos(angle) * radius,
+    offsetY: Math.sin(angle) * radius * 0.64,
+    scale: between(random, 0.34, random() > 0.88 ? 2.4 : 1.45),
+    rotationX: random() * Math.PI * 2,
+    rotationY: random() * Math.PI * 2,
+    rotationZ: random() * Math.PI * 2,
+    spinX: between(random, -0.28, 0.28),
+    spinY: between(random, -0.34, 0.34),
+    spinZ: between(random, -0.22, 0.22),
+  };
+}
+
+function createAsteroidField(
+  path: DynamicFlightPath,
+  count: number,
+  seed: number,
+) {
+  const random = mulberry32(seed ^ 0x79b4e21);
+  const geometry = new THREE.IcosahedronGeometry(1, 2);
+  const positionAttribute = geometry.getAttribute(
+    "position",
+  ) as THREE.BufferAttribute;
+  const vertex = new THREE.Vector3();
+
+  for (let index = 0; index < positionAttribute.count; index += 1) {
+    vertex.fromBufferAttribute(positionAttribute, index);
+    const deformation =
+      between(random, 0.76, 1.18) * (1 + Math.sin(index * 2.17) * 0.055);
+    vertex.normalize().multiplyScalar(deformation);
+    positionAttribute.setXYZ(index, vertex.x, vertex.y, vertex.z);
+  }
+  positionAttribute.needsUpdate = true;
+  geometry.computeVertexNormals();
+
+  const material = new THREE.MeshStandardMaterial({
+    color: "#39434a",
+    roughness: 0.94,
+    metalness: 0.06,
+    emissive: "#030608",
+    emissiveIntensity: 0.22,
+    flatShading: true,
+  });
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+
+  const states = Array.from({ length: count }, (_, index) =>
+    makeAsteroidState(
+      random,
+      START_DISTANCE + 28 + (index / count) * 860 + between(random, -18, 18),
+    ),
+  );
+
+  updateAsteroidField(mesh, states, path, START_DISTANCE, 0, random);
+  return { mesh, states, random, geometry, material };
+}
+
+function updateAsteroidField(
+  mesh: THREE.InstancedMesh,
+  states: AsteroidState[],
+  path: DynamicFlightPath,
+  currentDistance: number,
+  travel: number,
+  random: () => number,
+) {
+  const point = new THREE.Vector3();
+  const tangent = new THREE.Vector3();
+  const right = new THREE.Vector3();
+  const up = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const matrix = new THREE.Matrix4();
+  const rotation = new THREE.Euler();
+
+  states.forEach((state, index) => {
+    if (state.distance < currentDistance - 34) {
+      Object.assign(
+        state,
+        makeAsteroidState(random, currentDistance + between(random, 680, 960)),
+      );
+    }
+
+    path.sample(state.distance, point);
+    path.frame(state.distance, tangent, right, up);
+    point
+      .addScaledVector(right, state.offsetX)
+      .addScaledVector(up, state.offsetY);
+    rotation.set(
+      state.rotationX + travel * state.spinX,
+      state.rotationY + travel * state.spinY,
+      state.rotationZ + travel * state.spinZ,
+    );
+    quaternion.setFromEuler(rotation);
+    scale.setScalar(state.scale);
+    matrix.compose(point, quaternion, scale);
+    mesh.setMatrixAt(index, matrix);
+  });
+
+  mesh.instanceMatrix.needsUpdate = true;
 }
 
 function createHaloTexture() {
@@ -701,7 +953,9 @@ export default function CosmicScene() {
     if (!mount) return;
 
     const mobile = window.innerWidth < 700;
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
     const seedBuffer = new Uint32Array(1);
     window.crypto.getRandomValues(seedBuffer);
     const sessionSeed = seedBuffer[0];
@@ -711,7 +965,10 @@ export default function CosmicScene() {
     scene.fog = new THREE.FogExp2("#06101a", 0.0038);
 
     const camera = new THREE.PerspectiveCamera(56, 1, 0.1, 1500);
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+    });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.86;
@@ -719,7 +976,12 @@ export default function CosmicScene() {
 
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.72, 0.56, 0.2);
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.72,
+      0.56,
+      0.2,
+    );
     composer.addPass(bloom);
     const afterimage = new AfterimagePass(0.68);
     composer.addPass(afterimage);
@@ -737,6 +999,15 @@ export default function CosmicScene() {
     scene.add(dust.field);
     const dustMaterial = dust.field.material as THREE.ShaderMaterial;
     const nextDustDistance = { value: dust.nextDistance };
+
+    const asteroids = createAsteroidField(
+      path,
+      mobile ? 120 : 126,
+      sessionSeed,
+    );
+    scene.add(asteroids.mesh);
+    const asteroidLight = new THREE.HemisphereLight("#9fc8e2", "#020305", 1.35);
+    scene.add(asteroidLight);
 
     const haloTexture = createHaloTexture();
     const haloMaterial = new THREE.SpriteMaterial({
@@ -760,16 +1031,26 @@ export default function CosmicScene() {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const energyCores = BEAM_LANES.map(() => new THREE.Sprite(energyCoreMaterial));
+    const energyCores = BEAM_LANES.map(
+      () => new THREE.Sprite(energyCoreMaterial),
+    );
     energyCores[1].visible = false;
     scene.add(...energyCores);
 
     const ribbonMaterial = ribbonField.material as THREE.ShaderMaterial;
     const guideMaterial = guideField.material as THREE.ShaderMaterial;
-    const speedReadout = document.querySelector<HTMLElement>("[data-speed-readout]");
-    const distanceReadout = document.querySelector<HTMLElement>("[data-distance-readout]");
-    const launchButton = document.querySelector<HTMLButtonElement>("[data-warp-trigger]");
-    const travelPrompt = document.querySelector<HTMLElement>("[data-travel-prompt]");
+    const speedReadout = document.querySelector<HTMLElement>(
+      "[data-speed-readout]",
+    );
+    const distanceReadout = document.querySelector<HTMLElement>(
+      "[data-distance-readout]",
+    );
+    const launchButton = document.querySelector<HTMLButtonElement>(
+      "[data-warp-trigger]",
+    );
+    const travelPrompt = document.querySelector<HTMLElement>(
+      "[data-travel-prompt]",
+    );
 
     const pointer = new THREE.Vector2();
     const pointerTarget = new THREE.Vector2();
@@ -814,7 +1095,11 @@ export default function CosmicScene() {
       path.ensureDistance(currentDistance + 1500);
     };
 
-    const updateCamera = (delta: number, warpIntensity = 0, immediate = false) => {
+    const updateCamera = (
+      delta: number,
+      warpIntensity = 0,
+      immediate = false,
+    ) => {
       path.sample(currentDistance, pathPoint);
       path.frame(currentDistance, tangent, right, up);
       desiredCamera
@@ -824,7 +1109,12 @@ export default function CosmicScene() {
         .addScaledVector(tangent, -FOLLOW_OFFSET + warpIntensity * 8.5);
 
       path.sample(currentDistance + LOOK_AHEAD, desiredLookAt);
-      path.frame(currentDistance + LOOK_AHEAD, tangentAhead, aheadRight, aheadUp);
+      path.frame(
+        currentDistance + LOOK_AHEAD,
+        tangentAhead,
+        aheadRight,
+        aheadUp,
+      );
       tangentAhead.lerp(tangent, 0.62).normalize();
       desiredLookAt
         .copy(pathPoint)
@@ -834,9 +1124,17 @@ export default function CosmicScene() {
 
       rotationMatrix.lookAt(desiredCamera, desiredLookAt, up);
       desiredQuaternion.setFromRotationMatrix(rotationMatrix);
-      const turn = THREE.MathUtils.clamp(right.dot(tangentAhead) * 0.75, -0.06, 0.06);
+      const turn = THREE.MathUtils.clamp(
+        right.dot(tangentAhead) * 0.75,
+        -0.06,
+        0.06,
+      );
       bankQuaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), -turn);
-      pointerEuler.set(pointer.y * 0.012, pointer.x * -0.016, pointer.x * -0.004);
+      pointerEuler.set(
+        pointer.y * 0.012,
+        pointer.x * -0.016,
+        pointer.x * -0.004,
+      );
       pointerQuaternion.setFromEuler(pointerEuler);
       desiredQuaternion.multiply(bankQuaternion).multiply(pointerQuaternion);
 
@@ -874,7 +1172,12 @@ export default function CosmicScene() {
       if (warpActive) {
         desiredSpeed += warpIntensity * (reduceMotion ? 38 : 158);
       }
-      currentSpeed = damp(currentSpeed, desiredSpeed, desiredSpeed > currentSpeed ? 5.2 : 2.35, delta);
+      currentSpeed = damp(
+        currentSpeed,
+        desiredSpeed,
+        desiredSpeed > currentSpeed ? 5.2 : 2.35,
+        delta,
+      );
       if (!cruising && !warpActive && currentSpeed < 0.02) currentSpeed = 0;
 
       currentDistance += currentSpeed * delta;
@@ -884,9 +1187,38 @@ export default function CosmicScene() {
       path.ensureDistance(currentDistance + VISIBLE_AHEAD + 950);
 
       updateCamera(delta, warpIntensity);
-      updateRibbonField(ribbonField, filaments, filamentSamples, path, currentDistance, VISIBLE_AHEAD);
-      updateGuideParticles(guideField, guideParticles, path, currentDistance, VISIBLE_AHEAD, guideTravel);
-      updateDustField(dust.field, dust.states, path, currentDistance, dust.random, nextDustDistance);
+      updateRibbonField(
+        ribbonField,
+        filaments,
+        filamentSamples,
+        path,
+        currentDistance,
+        VISIBLE_AHEAD,
+      );
+      updateGuideParticles(
+        guideField,
+        guideParticles,
+        path,
+        currentDistance,
+        VISIBLE_AHEAD,
+        guideTravel,
+      );
+      updateDustField(
+        dust.field,
+        dust.states,
+        path,
+        currentDistance,
+        dust.random,
+        nextDustDistance,
+      );
+      updateAsteroidField(
+        asteroids.mesh,
+        asteroids.states,
+        path,
+        currentDistance,
+        guideTravel,
+        asteroids.random,
+      );
 
       const haloDistance = currentDistance + VISIBLE_AHEAD;
       path.sample(haloDistance, haloPosition);
@@ -900,21 +1232,46 @@ export default function CosmicScene() {
       haloMaterial.opacity = reveal * 0.48;
       energyCoreMaterial.opacity = reveal * (0.68 + warpIntensity * 0.18);
       ribbonMaterial.uniforms.uOpacity.value = reveal;
-      ribbonMaterial.uniforms.uTravel.value = guideTravel + currentDistance * 0.008;
+      ribbonMaterial.uniforms.uTravel.value =
+        guideTravel + currentDistance * 0.008;
       ribbonMaterial.uniforms.uWarp.value = warpIntensity;
       guideMaterial.uniforms.uOpacity.value = reveal;
 
-      const targetFov = 56 + Math.min(currentSpeed / 200, 1) * 8 + warpIntensity * 9;
+      const targetFov =
+        56 + Math.min(currentSpeed / 200, 1) * 8 + warpIntensity * 9;
       camera.fov = damp(camera.fov, targetFov, warpActive ? 5.8 : 3.2, delta);
       camera.updateProjectionMatrix();
-      bloom.strength = damp(bloom.strength, 0.72 + warpIntensity * 0.16, 3.4, delta);
-      const afterimageTarget = currentSpeed > 0.05 ? 0.84 + warpIntensity * 0.09 : 0.68;
+      bloom.strength = damp(
+        bloom.strength,
+        0.72 + warpIntensity * 0.16,
+        3.4,
+        delta,
+      );
+      const afterimageTarget =
+        currentSpeed > 0.05 ? 0.84 + warpIntensity * 0.09 : 0.68;
       afterimage.damp = damp(afterimage.damp, afterimageTarget, 4.2, delta);
-      dustMaterial.uniforms.uSize.value = damp(dustMaterial.uniforms.uSize.value, 0.085 + warpIntensity * 0.055, 5, delta);
-      dustMaterial.uniforms.uOpacity.value = damp(dustMaterial.uniforms.uOpacity.value, 0.5 + warpIntensity * 0.22, 4, delta);
+      dustMaterial.uniforms.uSize.value = damp(
+        dustMaterial.uniforms.uSize.value,
+        0.085 + warpIntensity * 0.055,
+        5,
+        delta,
+      );
+      dustMaterial.uniforms.uOpacity.value = damp(
+        dustMaterial.uniforms.uOpacity.value,
+        0.5 + warpIntensity * 0.22,
+        4,
+        delta,
+      );
 
-      if (speedReadout) speedReadout.textContent = `${(currentSpeed / 22).toFixed(1).padStart(4, "0")} C`;
-      if (distanceReadout) distanceReadout.textContent = `${Math.max(0, Math.round(currentDistance - START_DISTANCE)).toString().padStart(6, "0")} U`;
+      if (speedReadout)
+        speedReadout.textContent = `${(currentSpeed / 22).toFixed(1).padStart(4, "0")} C`;
+      if (distanceReadout)
+        distanceReadout.textContent = `${Math.max(
+          0,
+          Math.round(currentDistance - START_DISTANCE),
+        )
+          .toString()
+          .padStart(6, "0")} U`;
 
       composer.render();
       animationFrame = requestAnimationFrame(animate);
@@ -925,7 +1282,9 @@ export default function CosmicScene() {
       const height = window.innerHeight;
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, width < 700 ? 1.5 : 1.9));
+      renderer.setPixelRatio(
+        Math.min(window.devicePixelRatio, width < 700 ? 1.5 : 1.9),
+      );
       renderer.setSize(width, height);
       composer.setSize(width, height);
     };
@@ -942,7 +1301,11 @@ export default function CosmicScene() {
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement) return;
+      if (
+        event.target instanceof HTMLButtonElement ||
+        event.target instanceof HTMLAnchorElement
+      )
+        return;
       if (["ArrowDown", "PageDown", " "].includes(event.key)) {
         event.preventDefault();
         startCruising();
@@ -1006,6 +1369,8 @@ export default function CosmicScene() {
       guideMaterial.dispose();
       dust.field.geometry.dispose();
       dustMaterial.dispose();
+      asteroids.geometry.dispose();
+      asteroids.material.dispose();
       haloTexture.dispose();
       haloMaterial.dispose();
       energyCoreTexture.dispose();
