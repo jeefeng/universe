@@ -323,34 +323,77 @@ a:focus-visible {
   animation: orbit-spin 0.55s linear infinite;
 }
 
-.scroll-hint {
+.travel-prompt {
+  position: absolute;
+  bottom: clamp(72px, 10vh, 112px);
+  left: 50%;
+  z-index: 4;
   display: flex;
   align-items: center;
-  gap: 10px;
-  color: rgba(216, 231, 241, 0.38);
-  font-size: 9px;
-  letter-spacing: 0.12em;
+  gap: 13px;
+  padding: 11px 17px 11px 13px;
+  border: 1px solid rgba(186, 225, 246, 0.18);
+  border-radius: 999px;
+  background: rgba(4, 14, 23, 0.34);
+  color: rgba(226, 241, 250, 0.72);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 12px);
+  backdrop-filter: blur(10px);
+  animation: travel-prompt-in 0.7s ease 1.15s forwards;
+  transition: opacity 0.42s ease, transform 0.42s ease;
+}
+
+.travel-prompt.is-dismissed {
+  opacity: 0 !important;
+  transform: translate(-50%, 18px) !important;
+}
+
+.travel-mouse {
+  position: relative;
+  width: 17px;
+  height: 27px;
+  border: 1px solid rgba(205, 235, 249, 0.4);
+  border-radius: 10px;
+}
+
+.travel-mouse i {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 7px;
+  width: 2px;
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(218, 244, 255, 0.82);
+  box-shadow: 0 0 6px rgba(113, 220, 255, 0.75);
+  animation: scroll-dot 1.6s ease-in-out infinite;
+}
+
+.travel-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 68px;
+}
+
+.travel-copy strong,
+.travel-copy small {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 400;
+  line-height: 1;
   white-space: nowrap;
 }
 
-.scroll-hint i {
-  position: relative;
-  width: 14px;
-  height: 22px;
-  border: 1px solid rgba(205, 232, 246, 0.28);
-  border-radius: 9px;
+.travel-copy strong {
+  color: rgba(235, 247, 253, 0.78);
+  font-size: 9px;
+  letter-spacing: 0.13em;
 }
 
-.scroll-hint i::before {
-  content: "";
-  position: absolute;
-  top: 4px;
-  left: 5px;
-  width: 2px;
-  height: 5px;
-  border-radius: 2px;
-  background: rgba(211, 239, 251, 0.7);
-  animation: scroll-dot 1.6s ease-in-out infinite;
+.travel-copy small {
+  color: rgba(194, 221, 235, 0.36);
+  font-size: 7px;
+  letter-spacing: 0.12em;
 }
 
 .flight-data {
@@ -433,6 +476,11 @@ a:focus-visible {
   100% { opacity: 0; transform: translateY(8px); }
 }
 
+@keyframes travel-prompt-in {
+  from { opacity: 0; transform: translate(-50%, 12px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
 @keyframes orbit-spin {
   to { transform: rotate(360deg); }
 }
@@ -485,6 +533,10 @@ a:focus-visible {
     right: 25px;
     bottom: 62px;
     width: 152px;
+  }
+
+  .travel-prompt {
+    bottom: 116px;
   }
 
   .flight-data div:nth-child(n + 2) {

@@ -15,13 +15,13 @@ export default function Home() {
       <div className="grain" aria-hidden="true" />
 
       <header className="site-header">
-        <a className="brand" href="#top" aria-label="LUMINARC 首页">
+        <div className="brand" aria-label="LUMINARC 首页">
           <span className="brand-mark" aria-hidden="true">
             <i />
             <i />
           </span>
           <span>LUMINARC</span>
-        </a>
+        </div>
 
         <div className="header-meta" aria-label="当前航行状态">
           <span className="signal-dot" />
@@ -55,26 +55,29 @@ export default function Home() {
               <i />
             </span>
           </button>
-
-          <span className="scroll-hint">
-            <i aria-hidden="true" />
-            滚动以加速
-          </span>
         </div>
       </section>
+
+      <div className="travel-prompt" data-travel-prompt role="status" aria-live="polite">
+        <span className="travel-mouse" aria-hidden="true"><i /></span>
+        <span className="travel-copy">
+          <strong>滚动鼠标</strong>
+          <small>沿光束前进</small>
+        </span>
+      </div>
 
       <aside className="flight-data" aria-label="飞行数据">
         <div>
           <span>VELOCITY</span>
-          <strong data-speed-readout>01.0 C</strong>
+          <strong data-speed-readout>00.0 C</strong>
         </div>
         <div>
           <span>DESTINATION</span>
           <strong>KEPLER–186F</strong>
         </div>
         <div>
-          <span>VECTOR</span>
-          <strong>0.72 / 4.19</strong>
+          <span>DISTANCE</span>
+          <strong data-distance-readout>000000 U</strong>
         </div>
       </aside>
 
